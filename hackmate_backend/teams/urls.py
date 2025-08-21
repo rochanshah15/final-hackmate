@@ -19,6 +19,13 @@ urlpatterns = [
     path('team-invitations/<uuid:pk>/decline/', views.decline_invitation, name='decline-invitation'),
     path('invitation-requests/<uuid:pk>/approve/', views.approve_invitation_request, name='approve-invitation-request'),
 
+    # New collaboration invitation URLs
+    path('invite-user/', views.invite_user_to_collaborate, name='invite-user-to-collaborate'),
+    path('collaboration-invitation/<uuid:invitation_id>/accept/', views.accept_collaboration_invitation, name='accept-collaboration-invitation'),
+    path('collaboration-invitation/<uuid:invitation_id>/cancel/', views.cancel_collaboration_invitation, name='cancel-collaboration-invitation'),
+    path('collaboration-invitations/', views.get_user_collaboration_invitations, name='get-user-collaboration-invitations'),
+    path('collaboration-invitation/<uuid:invitation_id>/cancel/', views.cancel_collaboration_invitation, name='cancel-collaboration-invitation'),
+
     # New URLs for pending requests
     path('<uuid:pk>/pending-requests/', views.get_pending_requests, name='team-pending-requests'),
     path('<uuid:pk>/invitation-requests/', views.get_invitation_requests, name='get-invitation-requests'),
@@ -29,5 +36,8 @@ urlpatterns = [
     # Message URLs
     path('<uuid:team_id>/messages/', views.team_messages, name='team-messages'),
     path('<uuid:team_id>/messages/<uuid:message_id>/', views.team_message_detail, name='team-message-detail'),
+    
+    # Development helper
+    path('cleanup-test-invitations/', views.cleanup_test_invitations, name='cleanup-test-invitations'),
 
 ]

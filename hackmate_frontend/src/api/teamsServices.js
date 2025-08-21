@@ -235,6 +235,32 @@ const teamsServices = {
         }
     },
 
+    async getMySentInvitations() {
+        try {
+            const response = await api.get('/teams/team-invitations/?type=sent');
+            return response.data;
+        } catch (error) {
+            console.error('Error fetching sent invitations:', error);
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to fetch sent invitations'
+            };
+        }
+    },
+
+    async getCollaborationInvitations() {
+        try {
+            const response = await api.get('/teams/collaboration-invitations/');
+            return response.data;
+        } catch (error) {
+            console.error('Error fetching collaboration invitations:', error);
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to fetch collaboration invitations'
+            };
+        }
+    },
+
     async getMyRequests() {
         try {
             const response = await api.get('/teams/my-requests/');
@@ -304,6 +330,43 @@ const teamsServices = {
             return {
                 success: false,
                 message: error.response?.data?.message || 'Failed to fetch team requests'
+            };
+        }
+    },
+
+    // New collaboration invitation functions
+    async inviteUserToCollaborate(inviteData) {
+        try {
+            const response = await api.post('/teams/invite-user/', inviteData);
+            return response.data;
+        } catch (error) {
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to send collaboration invitation'
+            };
+        }
+    },
+
+    async acceptCollaborationInvitation(invitationId) {
+        try {
+            const response = await api.post(`/teams/collaboration-invitation/${invitationId}/accept/`);
+            return response.data;
+        } catch (error) {
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to accept collaboration invitation'
+            };
+        }
+    },
+
+    async cancelCollaborationInvitation(invitationId) {
+        try {
+            const response = await api.post(`/teams/collaboration-invitation/${invitationId}/cancel/`);
+            return response.data;
+        } catch (error) {
+            return {
+                success: false,
+                message: error.response?.data?.message || 'Failed to cancel collaboration invitation'
             };
         }
     },

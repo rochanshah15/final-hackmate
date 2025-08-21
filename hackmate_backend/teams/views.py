@@ -67,7 +67,10 @@ def team_list_create(request):
                 team__hackathon=hackathon,
                 status='pending'
             ).exclude(team=team).update(status='declined')
-            
+            hackathon_app = HackathonApplication.objects.get(hackathon=hackathon, user=request.user, status='team_pending')
+            hackathon_app.status = 'confirmed'
+            hackathon_app.save()
+        
             # Also decline any pending invitations for this user for the same hackathon
             from .models import TeamInvitation
             TeamInvitation.objects.filter(
@@ -329,7 +332,9 @@ def manage_team_member(request, pk, member_id):
         membership.status = 'active'
         membership.joined_at = timezone.now()
         membership.save()
-        
+        hackathon_app = HackathonApplication.objects.get(user=request.user, status='team_pending')
+        hackathon_app.status = 'confirmed'
+        hackathon_app.save()
         # Update team status
         team.update_status()
 
@@ -455,7 +460,9 @@ def accept_invitation(request, pk):
     
     # Update team status
     invitation.team.update_status()
-    
+    hackathon_app = HackathonApplication.objects.get(user=request.user, status='team_pending')
+    hackathon_app.status = 'confirmed'
+    hackathon_app.save()
     return Response({
         'success': True,
         'message': 'Invitation accepted successfully'
@@ -511,7 +518,10 @@ def team_messages(request, team_id):
         # Pagination
         page = request.query_params.get('page', 1)
         paginator = Paginator(messages, 50)
-        messages_page = paginator.get_page(page)
+        try:
+            messages_page = paginator.get_page(page)
+        except Exception:
+            messages_page = paginator.get_page(1)
         
         serializer = TeamMessageSerializer(messages_page, many=True)
         return Response({
@@ -524,7 +534,7 @@ def team_messages(request, team_id):
     elif request.method == 'POST':
         serializer = TeamMessageSerializer(data=request.data, context={'request': request, 'team': team})
         if serializer.is_valid():
-            message = serializer.save(team=team)
+            message = serializer.save(team=team, sender=request.user)
             response_serializer = TeamMessageSerializer(message)
             return Response({
                 'success': True,
@@ -1162,4 +1172,441 @@ def approve_invitation_request(request, pk):
             'success': False,
             'message': 'Invalid action'
         }, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def invite_user_to_collaborate(request):
+    """
+    Allow any user to invite another user to collaborate on a hackathon.
+    Creates a team collaboration invitation that when accepted, creates a new team.
+    """
+    from hackathons.models import Hackathon
+    
+    invitee_email = request.data.get('invitee_email')
+    hackathon_id = request.data.get('hackathon_id')
+    message = request.data.get('message', '')
+
+    if not invitee_email:
+        return Response({
+            'success': False,
+            'message': 'Invitee email is required'
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if not hackathon_id:
+        return Response({
+            'success': False,
+            'message': 'Hackathon ID is required'
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # Get invitee user
+    try:
+        invitee = User.objects.get(email=invitee_email)
+    except User.DoesNotExist:
+        return Response({
+            'success': False,
+            'message': 'User with this email does not exist'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+    # Get hackathon
+    try:
+        hackathon = Hackathon.objects.get(pk=hackathon_id)
+    except Hackathon.DoesNotExist:
+        return Response({
+            'success': False,
+            'message': 'Hackathon not found'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+    # Check if inviter is inviting themselves
+    if request.user == invitee:
+        return Response({
+            'success': False,
+            'message': 'You cannot invite yourself'
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # Check if either user is already in a team for this hackathon
+    inviter_team = Team.objects.filter(
+        hackathon=hackathon,
+        teammembership__user=request.user,
+        teammembership__status='active'
+    ).first()
+    
+    invitee_team = Team.objects.filter(
+        hackathon=hackathon,
+        teammembership__user=invitee,
+        teammembership__status='active'
+    ).first()
+
+    # Invitee cannot be in a team already
+    if invitee_team:
+        return Response({
+            'success': False,
+            'message': 'The user you are trying to invite is already in a team for this hackathon'
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # Check if invitation already exists (in either direction)
+    existing_invitation = TeamInvitation.objects.filter(
+        Q(inviter=request.user, invitee=invitee) | Q(inviter=invitee, invitee=request.user),
+        team__hackathon=hackathon,
+        status='pending'
+    ).first()
+
+    print(f"DEBUG - Checking for existing invitations between {request.user.email} and {invitee.email} for hackathon {hackathon.id}")
+    print(f"DEBUG - Found existing invitation: {existing_invitation}")
+
+    if existing_invitation:
+        print(f"DEBUG - Existing invitation details: ID={existing_invitation.id}, Status={existing_invitation.status}, Team={existing_invitation.team.name}")
+        
+        # If invitation has expired, mark it as expired and allow new invitation
+        if existing_invitation.expires_at < timezone.now():
+            existing_invitation.status = 'expired'
+            existing_invitation.save()
+            print(f"DEBUG - Invitation {existing_invitation.id} has expired, marking as expired")
+            
+            # Delete the temporary team if it has no active members
+            temp_team = existing_invitation.team
+            if temp_team.status == 'forming' and temp_team.teammembership_set.filter(status='active').count() == 0:
+                temp_team.delete()
+                print(f"DEBUG - Deleted temporary team {temp_team.id}")
+        else:
+            # Check if invitation is older than 24 hours, auto-expire it
+            invitation_age = timezone.now() - existing_invitation.created_at
+            if invitation_age.total_seconds() > 86400:  # 24 hours
+                existing_invitation.status = 'expired'
+                existing_invitation.save()
+                print(f"DEBUG - Auto-expired old invitation {existing_invitation.id}")
+                
+                # Delete the temporary team if it has no active members
+                temp_team = existing_invitation.team
+                if temp_team.status == 'forming' and temp_team.teammembership_set.filter(status='active').count() == 0:
+                    temp_team.delete()
+                    print(f"DEBUG - Deleted temporary team {temp_team.id}")
+            else:
+                return Response({
+                    'success': False,
+                    'message': f'A collaboration invitation is already pending between you and this user for this hackathon',
+                    'invitation_status': existing_invitation.status,
+                    'invitation_id': str(existing_invitation.id),
+                    'can_cancel': existing_invitation.inviter == request.user  # Only inviter can cancel
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+    # Determine which team to use for the invitation
+    if inviter_team:
+        # Inviter has a team - invite to join existing team
+        target_team = inviter_team
+        
+        # Check if team is full
+        if target_team.is_full:
+            return Response({
+                'success': False,
+                'message': 'Your team is already full'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        invitation_type = 'join_existing_team'
+        success_message = f'Invitation sent to join your team "{target_team.name}"'
+        
+    else:
+        # Inviter doesn't have a team - create new collaboration team
+        temp_team_name = f"Team {request.user.name[:10]}+{invitee.name[:10]}"
+        target_team = Team.objects.create(
+            name=temp_team_name,
+            hackathon=hackathon,
+            team_leader=request.user,
+            status='forming',  # Special status for collaboration invitations
+            max_members=4,  # Allow room for expansion
+            description=f"Collaboration team formed by {request.user.name} and {invitee.name}"
+        )
+        
+        invitation_type = 'new_collaboration_team'
+        success_message = 'Collaboration invitation sent successfully'
+
+    # Create the invitation
+    invitation = TeamInvitation.objects.create(
+        team=target_team,
+        inviter=request.user,
+        invitee=invitee,
+        message=message,
+        status='pending',
+        expires_at=timezone.now() + timedelta(days=7)
+    )
+
+    return Response({
+        'success': True,
+        'message': success_message,
+        'invitation_id': str(invitation.id),
+        'invitation_type': invitation_type,
+        'team_name': target_team.name
+    }, status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def accept_collaboration_invitation(request, invitation_id):
+    """
+    Accept a collaboration invitation and finalize the team formation
+    """
+    try:
+        invitation = TeamInvitation.objects.get(
+            id=invitation_id,
+            invitee=request.user,
+            status='pending'
+        )
+    except TeamInvitation.DoesNotExist:
+        return Response({
+            'success': False,
+            'message': 'Invitation not found or already processed'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+    # Check if invitation has expired
+    if invitation.expires_at < timezone.now():
+        invitation.status = 'expired'
+        invitation.save()
+        return Response({
+            'success': False,
+            'message': 'Invitation has expired'
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # Check if either user is now in a team for this hackathon
+    inviter_team = Team.objects.filter(
+        hackathon=invitation.team.hackathon,
+        teammembership__user=invitation.inviter,
+        teammembership__status='active'
+    ).exclude(id=invitation.team.id).first()
+    
+    invitee_team = Team.objects.filter(
+        hackathon=invitation.team.hackathon,
+        teammembership__user=request.user,
+        teammembership__status='active'
+    ).first()
+
+    if inviter_team:
+        return Response({
+            'success': False,
+            'message': 'The person who invited you is already in another team'
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    if invitee_team:
+        return Response({
+            'success': False,
+            'message': 'You are already in a team for this hackathon'
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+    # Accept the invitation and finalize the team
+    with transaction.atomic():
+        # Update invitation status
+        invitation.status = 'accepted'
+        invitation.responded_at = timezone.now()
+        invitation.save()
+
+        team = invitation.team
+        
+        # Determine if this is joining existing team or forming new team
+        existing_members = team.teammembership_set.filter(status='active')
+        
+        if existing_members.exists():
+            # This is joining an existing team
+            team_type = 'existing_team'
+            
+            # Add the invitee as a new member
+            TeamMembership.objects.create(
+                team=team,
+                user=request.user,
+                role='member',
+                status='active',
+                invited_by=invitation.inviter,
+                joined_at=timezone.now()
+            )
+            
+        else:
+            # This is a new collaboration team being formed
+            team_type = 'new_collaboration_team'
+            
+            # Change team status from 'forming' to active
+            team.status = 'looking'
+            team.save()
+            
+            # Create active memberships for both users
+            TeamMembership.objects.create(
+                team=team,
+                user=invitation.inviter,
+                role='leader',
+                status='active',
+                invited_by=invitation.inviter,
+                joined_at=timezone.now()
+            )
+
+            TeamMembership.objects.create(
+                team=team,
+                user=invitation.invitee,
+                role='member',
+                status='active',
+                invited_by=invitation.inviter,
+                joined_at=timezone.now()
+            )
+
+        # Update team status after adding members
+        team.update_status()
+
+    return Response({
+        'success': True,
+        'message': f'Successfully joined team "{team.name}"!',
+        'team_id': team.id,
+        'team_name': team.name,
+        'team_type': team_type
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def cancel_collaboration_invitation(request, invitation_id):
+    """
+    Cancel a collaboration invitation (only by the person who sent it)
+    """
+    try:
+        invitation = TeamInvitation.objects.get(
+            id=invitation_id,
+            inviter=request.user,  # Only the inviter can cancel
+            status='pending'
+        )
+    except TeamInvitation.DoesNotExist:
+        return Response({
+            'success': False,
+            'message': 'Invitation not found or you do not have permission to cancel it'
+        }, status=status.HTTP_404_NOT_FOUND)
+
+    # Cancel the invitation
+    invitation.status = 'cancelled'
+    invitation.responded_at = timezone.now()
+    invitation.save()
+
+    # If this was a collaboration invitation (temporary team), remove the temporary team
+    team = invitation.team
+    if team.status == 'forming' and team.teammembership_set.count() == 0:
+        # This is a temporary collaboration team with no actual members, safe to delete
+        team.delete()
+
+    return Response({
+        'success': True,
+        'message': 'Collaboration invitation cancelled successfully'
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def cleanup_test_invitations(request):
+    """
+    Development helper: Clean up test invitations for current user
+    """
+    # Only allow in development
+    from django.conf import settings
+    if not settings.DEBUG:
+        return Response({
+            'success': False,
+            'message': 'This endpoint is only available in development mode'
+        }, status=status.HTTP_403_FORBIDDEN)
+    
+    # Delete all pending invitations involving current user
+    deleted_count = TeamInvitation.objects.filter(
+        Q(inviter=request.user) | Q(invitee=request.user),
+        status='pending'
+    ).delete()[0]
+    
+    # Delete temporary collaboration teams with no active members
+    temp_teams = Team.objects.filter(
+        status='forming',
+        teammembership__isnull=True
+    )
+    temp_teams_count = temp_teams.count()
+    temp_teams.delete()
+    
+    return Response({
+        'success': True,
+        'message': f'Cleaned up {deleted_count} pending invitations and {temp_teams_count} temporary teams'
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_user_collaboration_invitations(request):
+    """
+    Get all collaboration invitations sent and received by the current user
+    """
+    user = request.user
+    
+    # Get sent invitations
+    sent_invitations = TeamInvitation.objects.filter(
+        inviter=user,
+        team__status='forming'  # Only collaboration invitations
+    ).select_related('team', 'invitee').order_by('-created_at')
+    
+    # Get received invitations
+    received_invitations = TeamInvitation.objects.filter(
+        invitee=user,
+        team__status='forming',  # Only collaboration invitations
+        status='pending'
+    ).select_related('team', 'inviter').order_by('-created_at')
+    
+    sent_data = []
+    for invitation in sent_invitations:
+        sent_data.append({
+            'id': str(invitation.id),
+            'invitee_name': invitation.invitee.name,
+            'invitee_email': invitation.invitee.email,
+            'hackathon_name': invitation.team.hackathon.title,
+            'status': invitation.status,
+            'created_at': invitation.created_at,
+            'expires_at': invitation.expires_at,
+            'message': invitation.message
+        })
+    
+    received_data = []
+    for invitation in received_invitations:
+        received_data.append({
+            'id': str(invitation.id),
+            'inviter_name': invitation.inviter.name,
+            'inviter_email': invitation.inviter.email,
+            'hackathon_name': invitation.team.hackathon.title,
+            'status': invitation.status,
+            'created_at': invitation.created_at,
+            'expires_at': invitation.expires_at,
+            'message': invitation.message
+        })
+    
+    return Response({
+        'success': True,
+        'sent_invitations': sent_data,
+        'received_invitations': received_data
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def cancel_collaboration_invitation(request, invitation_id):
+    """
+    Cancel a collaboration invitation (only by the sender)
+    """
+    try:
+        invitation = TeamInvitation.objects.get(
+            id=invitation_id,
+            inviter=request.user,
+            status='pending'
+        )
+    except TeamInvitation.DoesNotExist:
+        return Response({
+            'success': False,
+            'message': 'Invitation not found or cannot be cancelled'
+        }, status=status.HTTP_404_NOT_FOUND)
+    
+    # Mark invitation as cancelled
+    invitation.status = 'cancelled'
+    invitation.save()
+    
+    # If this was a collaboration team (status='forming'), delete the temporary team
+    if invitation.team.status == 'forming' and invitation.team.teammembership_set.count() == 0:
+        invitation.team.delete()
+    
+    return Response({
+        'success': True,
+        'message': 'Collaboration invitation cancelled successfully'
+    })
 

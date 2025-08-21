@@ -7,6 +7,7 @@ from .models import Hackathon, HackathonApplication
 from .serializers import HackathonSerializer, HackathonCreateSerializer, HackathonApplicationCreateSerializer, HackathonApplicationSerializer, HackathonApplicationUpdateSerializer
 from django.utils import timezone
 from threading import Thread
+from users.models import User
 
 def update_hackathon_status(hackathon_id):
     try:
@@ -362,17 +363,7 @@ def hackathon_applications_view(request, id):
     })
 
 
-from django.http import JsonResponse
-from django.contrib.auth.decorators import login_required
-from django.views.decorators.http import require_http_methods
-from django.db.models import Q
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
-from rest_framework import status
-from .models import HackathonApplication, Hackathon
-from users.models import User
-import json
+# Imports already included at the top of the file
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
@@ -445,7 +436,7 @@ def get_hackathon_participants(request):
         # Get all confirmed participants except current user
         other_applications = HackathonApplication.objects.filter(
             hackathon=hackathon,
-            status__in=['team_pending'],
+            status__in=['confirmed', 'team_pending', 'applied'],
             payment_status__in=['completed', 'not_required']
         ).exclude(user=request.user).select_related('user')
         
@@ -954,10 +945,29 @@ def calculate_participant_matches(current_user_app, other_applications):
         # Convert to percentage (max possible score ~110, normalize to 100)
         compatibility_percentage = min(int(match_score * 0.87), 100)  # Adjust multiplier as needed
         
+        # Check if participant is already in a team
+        from teams.models import TeamMembership
+        participant_team = None
+        try:
+            membership = TeamMembership.objects.select_related('team').get(
+                user=participant, 
+                team__hackathon=current_user_app.hackathon,
+                status='active'
+            )
+            participant_team = {
+                'id': membership.team.id,
+                'name': membership.team.name,
+                'created_at': membership.team.created_at.isoformat(),
+                'member_count': membership.team.current_member_count
+            }
+        except TeamMembership.DoesNotExist:
+            pass
+
         # Prepare participant data with GitHub info
         participant_data = {
             'id': participant.id,
             'name': participant.name,
+            'email': participant.email,  # Added email field for invitations
             'bio': participant.bio,
             'location': participant.location or 'Not specified',
             'experience': participant.experience_level,
@@ -979,7 +989,9 @@ def calculate_participant_matches(current_user_app, other_applications):
             'projectIdeas': app.project_ideas,
             'skillsBringing': list(participant_bringing_skills),
             'applicationStatus': app.status,
-            'appliedAt': app.applied_at.isoformat()
+            'appliedAt': app.applied_at.isoformat(),
+            'currentTeam': participant_team,  # New field with team info
+            'hasTeam': participant_team is not None  # Boolean for easy checking
         }
         
         matches.append(participant_data)

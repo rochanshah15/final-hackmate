@@ -11,23 +11,27 @@ const TeamChat = ({ teamId }) => {
   const [loading, setLoading] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
+  const [error, setError] = useState(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const { user } = useAuth();
   const pollingIntervalRef = useRef(null);
 
   useEffect(() => {
-    if (teamId) {
+    if (teamId && user) {
+      console.log('TeamChat: Starting to fetch messages for team:', teamId, 'user:', user.name);
       fetchMessages();
       startPolling();
     }
     return () => stopPolling();
-  }, [teamId]);
+  }, [teamId, user]);
 
-  // useEffect(() => { scrollToBottom(); }, [messages]);
+  useEffect(() => { 
+    scrollToBottom(); 
+  }, [messages]);
 
   const startPolling = () => {
-    pollingIntervalRef.current = setInterval(() => fetchMessages(false), 3000);
+    pollingIntervalRef.current = setInterval(() => fetchMessages(false), 5000);
   };
 
   const stopPolling = () => {
@@ -38,9 +42,29 @@ const TeamChat = ({ teamId }) => {
   };
 
   const fetchMessages = async (showLoading = true) => {
+    if (!teamId || !user) {
+      console.log('TeamChat: Missing teamId or user, skipping fetch');
+      return;
+    }
+    
     if (showLoading) setLoading(true);
-    const res = await teamsServices.getTeamMessages(teamId);
-    if (res.success) setMessages(res.messages || []);
+    setError(null);
+    try {
+      const res = await teamsServices.getTeamMessages(teamId);
+      
+      if (res.success) {
+        // Only update if we have new data and not currently sending a message
+        if (!sendingMessage) {
+          setMessages(res.messages || []);
+        }
+      } else {
+        console.error('Failed to fetch messages:', res.message);
+        setError(`Failed to load messages: ${res.message}`);
+      }
+    } catch (error) {
+      console.error('Error fetching messages:', error);
+      setError('Failed to load messages. Please try again.');
+    }
     if (showLoading) setLoading(false);
   };
 
@@ -55,10 +79,11 @@ const TeamChat = ({ teamId }) => {
     const messageText = newMessage.trim();
     setNewMessage('');
     setSendingMessage(true);
+    setError(null);
 
     // Optimistic update
     const tempMessage = {
-      id: Date.now(),
+      id: `temp-${Date.now()}`,
       content: messageText,
       sender: { id: user.id, name: user.name },
       message_type: 'text',
@@ -67,19 +92,29 @@ const TeamChat = ({ teamId }) => {
     };
     setMessages(prev => [...prev, tempMessage]);
 
-    const res = await teamsServices.sendMessage(teamId, {
-      content: messageText,
-      message_type: 'text'
-    });
+    try {
+      const res = await teamsServices.sendMessage(teamId, {
+        content: messageText,
+        message_type: 'text'
+      });
 
-    if (res.success && res.message) {
-      // Replace temp message with real one
-      setMessages(prev => prev.filter(m => m.id !== tempMessage.id));
-      setTimeout(() => fetchMessages(false), 500);
-    } else {
+      if (res.success && res.message) {
+        // Replace temp message with real one
+        setMessages(prev => prev.filter(m => m.id !== tempMessage.id));
+        setTimeout(() => fetchMessages(false), 100);
+      } else {
+        // Remove temp message on error
+        setMessages(prev => prev.filter(m => m.id !== tempMessage.id));
+        console.error('Failed to send message:', res.message);
+        setError(`Failed to send message: ${res.message || 'Unknown error'}`);
+      }
+    } catch (error) {
       // Remove temp message on error
       setMessages(prev => prev.filter(m => m.id !== tempMessage.id));
+      console.error('Error sending message:', error);
+      setError('Failed to send message. Please try again.');
     }
+    
     setSendingMessage(false);
     inputRef.current?.focus();
   };
@@ -129,7 +164,9 @@ const TeamChat = ({ teamId }) => {
             </div>
             <div>
               <h3 className="font-semibold text-gray-900 dark:text-white">Team Chat</h3>
-              <p className="text-xs text-gray-500 dark:text-gray-400">Stay connected with your team</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {teamId ? 'Stay connected with your team' : 'Select a team to start chatting'}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -142,8 +179,30 @@ const TeamChat = ({ teamId }) => {
         </div>
       </div>
 
-      {/* Messages Container */}
-      <div className="flex-1 overflow-y-auto px-4 py-4">
+      {!teamId ? (
+        <div className="flex-1 flex items-center justify-center p-8">
+          <div className="text-center">
+            <MessageCircle className="w-16 h-16 text-gray-300 dark:text-gray-600 mx-auto mb-4" />
+            <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-2">No Team Selected</h3>
+            <p className="text-gray-500 dark:text-gray-400">Please select a team to start chatting</p>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Messages Container */}
+          <div className="flex-1 overflow-y-auto px-4 py-4">
+        {error && (
+          <div className="mb-4 p-3 bg-red-100 dark:bg-red-900/20 border border-red-300 dark:border-red-700 rounded-lg">
+            <p className="text-red-800 dark:text-red-300 text-sm">{error}</p>
+            <button 
+              onClick={() => setError(null)}
+              className="text-red-600 dark:text-red-400 hover:underline text-xs mt-1"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        
         {loading ? (
           <div className="flex flex-col items-center justify-center py-12">
             <div className="relative">
@@ -234,8 +293,8 @@ const TeamChat = ({ teamId }) => {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Typing Indicator */}
-      {isTyping && (
+      {/* Typing Indicator - temporarily disabled */}
+      {/* {isTyping && (
         <div className="px-6 py-2">
           <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
             <div className="flex gap-1">
@@ -246,7 +305,7 @@ const TeamChat = ({ teamId }) => {
             <span className="text-xs">Someone is typing...</span>
           </div>
         </div>
-      )}
+      )} */}
 
       {/* Message Input */}
       <div className="border-t border-gray-200 dark:border-gray-700 p-4 bg-white dark:bg-gray-800 rounded-b-xl">
@@ -257,9 +316,6 @@ const TeamChat = ({ teamId }) => {
               value={newMessage}
               onChange={(e) => {
                 setNewMessage(e.target.value);
-                // Simulate typing indicator
-                setIsTyping(true);
-                setTimeout(() => setIsTyping(false), 1000);
               }}
               placeholder="Type your message..."
               rows={1}
@@ -297,7 +353,9 @@ const TeamChat = ({ teamId }) => {
             Press Enter to send, Shift + Enter for new line
           </p>
         </div> */}
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 };

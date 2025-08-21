@@ -2,6 +2,7 @@ from datetime import timedelta
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.utils import timezone
+from django.db import transaction
 from .models import Team, TeamMembership, TeamMessage, TeamInvitation
 from hackathons.models import HackathonApplication
 
@@ -127,16 +128,19 @@ class TeamCreateSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         user = self.context['request'].user
-        team = Team.objects.create(team_leader=user, **validated_data)
+        
+        # Use transaction to ensure both team and membership are created together
+        with transaction.atomic():
+            team = Team.objects.create(team_leader=user, **validated_data)
 
-        # Add team leader as active member
-        TeamMembership.objects.create(
-            team=team,
-            user=user,
-            role='leader',
-            status='active',
-            joined_at=timezone.now()
-        )
+            # Add team leader as active member
+            TeamMembership.objects.create(
+                team=team,
+                user=user,
+                role='leader',
+                status='active',
+                joined_at=timezone.now()
+            )
 
         return team
 

@@ -21,6 +21,7 @@ const MatchingPage = () => {
   const [error, setError] = useState('');
   const [view, setView] = useState('matches');
   const [teams, setTeams] = useState([]);
+  const [invitedUsers, setInvitedUsers] = useState(new Set()); // Track invited users
 
   useEffect(() => {
     fetchUserHackathons();
@@ -30,9 +31,12 @@ const MatchingPage = () => {
     if (selectedHackathon) {
       fetchParticipants();
       fetchTeams();
+      // Reset invited users when hackathon changes
+      setInvitedUsers(new Set());
     } else {
       setParticipants([]);
       setTeams([]);
+      setInvitedUsers(new Set());
     }
   }, [selectedHackathon]);
 
@@ -110,26 +114,34 @@ const MatchingPage = () => {
     );
   }
 
-  // Invite: only if participant is NOT in a team
+  // Invite: Allow any user to invite any other user for collaboration
   const handleInvite = async (participant) => {
-    // Only leader of a team can invite
-    const userTeam = getUserLeaderTeam();
-    if (!userTeam) {
-      showToast('You must be a team leader to invite.', 'error');
-      return;
-    }
-    // Already in team, do not invite
-    if (getParticipantTeam(participant.id)) {
+    // Check if participant is already in a team
+    if (participant.hasTeam) {
       showToast('User is already in a team.', 'error');
       return;
     }
-    // Invite participant
-    const resp = await teamsServices.inviteToTeam(
-      userTeam.id,
-      { invitee_email: participant.email }
-    );
-    if (resp.success) showToast('Invitation sent!', 'success');
-    else showToast(resp.message || 'Failed to send invite', 'error');
+
+    // Send collaboration invitation (works for both users with and without teams)
+    const resp = await teamsServices.inviteUserToCollaborate({
+      invitee_email: participant.email,
+      hackathon_id: selectedHackathon,
+      message: `Hi ${participant.name}, would you like to collaborate with me?`
+    });
+    
+    if (resp.success) {
+      // Add user to invited set
+      setInvitedUsers(prev => new Set([...prev, participant.id]));
+      
+      const userTeam = getUserTeam();
+      if (userTeam) {
+        showToast(`Invitation sent to ${participant.name} to join your team!`, 'success');
+      } else {
+        showToast(`Collaboration invitation sent to ${participant.name}!`, 'success');
+      }
+    } else {
+      showToast(resp.message || 'Failed to send invitation', 'error');
+    }
   };
 
   // Join team: only if participant IS in a team
@@ -144,11 +156,38 @@ const MatchingPage = () => {
     else showToast(resp.message || 'Failed to send join request', 'error');
   };
 
+  // Helper function to get invite button properties
+  const getInviteButtonProps = (participant) => {
+    if (participant.hasTeam) {
+      return {
+        onInvite: null,
+        showInviteLabel: 'In Team',
+        disableInvite: true
+      };
+    }
+    
+    if (participant.isInvited) {
+      return {
+        onInvite: null,
+        showInviteLabel: 'Invited',
+        disableInvite: true
+      };
+    }
+    
+    return {
+      onInvite: () => handleInvite(participant),
+      showInviteLabel: 'Invite',
+      disableInvite: false
+    };
+  };
+
   // Pass function to ParticipantCard
   const enhancedParticipants = participants.map(p => ({
     ...p,
-    hasTeam: !!getParticipantTeam(p.id),
-    team: getParticipantTeam(p.id)
+    // Backend now provides hasTeam and currentTeam fields
+    hasTeam: p.hasTeam || false,
+    team: p.currentTeam || null,
+    isInvited: invitedUsers.has(p.id) // Track if user has been invited
   }));
 
   function getSelectedHackathonData() {
@@ -346,11 +385,8 @@ const MatchingPage = () => {
                         >
                           <ParticipantCard
                             participant={participant}
-                            onInvite={participant.hasTeam
-                              ? () => handleJoinTeam(participant)
-                              : () => handleInvite(participant)}
+                            {...getInviteButtonProps(participant)}
                             // onMessage={handleMessage}
-                            showInviteLabel={participant.hasTeam ? 'Join Team' : 'Invite'}
                           />
                         </motion.div>
                       ))}
@@ -379,11 +415,8 @@ const MatchingPage = () => {
                         >
                           <ParticipantCard
                             participant={participant}
-                            onInvite={participant.hasTeam
-                              ? () => handleJoinTeam(participant)
-                              : () => handleInvite(participant)}
+                            {...getInviteButtonProps(participant)}
                             // onMessage={handleMessage}
-                            showInviteLabel={participant.hasTeam ? 'Join Team' : 'Invite'}
                           />
                         </motion.div>
                       ))}
@@ -432,11 +465,8 @@ const MatchingPage = () => {
                     >
                       <ParticipantCard
                         participant={participant}
-                        onInvite={participant.hasTeam
-                          ? () => handleJoinTeam(participant)
-                          : () => handleInvite(participant)}
+                        {...getInviteButtonProps(participant)}
                         // onMessage={handleMessage}
-                        showInviteLabel={participant.hasTeam ? 'Join Team' : 'Invite'}
                       />
                     </motion.div>
                   ))}

@@ -155,6 +155,7 @@ class TeamInvitation(models.Model):
         ('declined', 'Declined'),
         ('rejected', 'Rejected by Leader'),
         ('expired', 'Expired'),
+        ('cancelled', 'Cancelled'),
     ]
     
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
