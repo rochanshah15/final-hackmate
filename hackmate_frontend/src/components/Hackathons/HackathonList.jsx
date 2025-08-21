@@ -90,8 +90,8 @@ const HackathonList = () => {
     // Search filter
     if (searchTerm) {
       filtered = filtered.filter(h =>
-        h.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        h.short_description.toLowerCase().includes(searchTerm.toLowerCase())
+        h.title?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        h.description?.toLowerCase().includes(searchTerm.toLowerCase())
       );
     }
 

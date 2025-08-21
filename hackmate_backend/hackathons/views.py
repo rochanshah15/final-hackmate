@@ -21,7 +21,7 @@ def update_hackathon_status(hackathon_id):
 @api_view(['GET', 'POST'])
 def hackathon_list_view(request):
     if request.method == 'GET':
-        hackathons = Hackathon.objects.all()
+        hackathons = Hackathon.objects.filter(approval_status='approved')
         
         threads = []
         for hackathon in hackathons:
@@ -33,7 +33,7 @@ def hackathon_list_view(request):
         # Join all threads to ensure they complete before the response is sent
         for thread in threads:
             thread.join()
-        hackathons = Hackathon.objects.all()
+        hackathons = Hackathon.objects.filter(approval_status='approved')
         serializer = HackathonSerializer(hackathons, many=True)
         return Response({'success': True, 'hackathons': serializer.data})
 
@@ -324,7 +324,10 @@ def my_organized_view(request):
 @api_view(['GET'])
 def hackathon_categories_api(request):
     categories = set()
-    for hackathon in Hackathon.objects.filter(status__in=['published', 'registration_open', 'ongoing']):
+    for hackathon in Hackathon.objects.filter(
+        approval_status='approved',
+        status__in=['published', 'registration_open', 'ongoing']
+    ):
         categories.update(hackathon.categories)
     return Response({'success': True, 'categories': sorted(categories)})
 

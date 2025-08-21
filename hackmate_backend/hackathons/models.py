@@ -4,43 +4,55 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 import uuid
 
+
 User = get_user_model()
 
+
+# Choices moved outside the class
+STATUS_CHOICES = [
+    ('draft', 'Draft'),
+    ('published', 'Published'),
+    ('registration_open', 'Registration Open'),
+    ('registration_closed', 'Registration Closed'),
+    ('ongoing', 'Ongoing'),
+    ('completed', 'Completed'),
+    ('cancelled', 'Cancelled'),
+]
+
+
+REGISTRATION_TYPE_CHOICES = [
+    ('individual', 'Individual Only'),
+    ('team', 'Team Only'),
+    ('both', 'Individual & Team'),
+]
+
+
+DIFFICULTY_CHOICES = [
+    ('beginner', 'Beginner'),
+    ('intermediate', 'Intermediate'),
+    ('advanced', 'Advanced'),
+    ('expert', 'Expert'),
+]
+
+
+MODE_CHOICES = [
+    ('online', 'Online'),
+    ('offline', 'Offline'),
+    ('hybrid', 'Hybrid'),
+]
+
+
+APPROVAL_CHOICES = [
+    ('pending', 'Pending'),
+    ('approved', 'Approved'),
+    ('rejected', 'Rejected'),
+]
+
+
 class Hackathon(models.Model):
-    STATUS_CHOICES = [
-        ('draft', 'Draft'),
-        ('published', 'Published'),
-        ('registration_open', 'Registration Open'),
-        ('registration_closed', 'Registration Closed'),
-        ('ongoing', 'Ongoing'),
-        ('completed', 'Completed'),
-        ('cancelled', 'Cancelled'),
-    ]
-    
-    REGISTRATION_TYPE_CHOICES = [
-        ('individual', 'Individual Only'),
-        ('team', 'Team Only'),
-        ('both', 'Individual & Team'),
-    ]
-    
-    DIFFICULTY_CHOICES = [
-        ('beginner', 'Beginner'),
-        ('intermediate', 'Intermediate'),
-        ('advanced', 'Advanced'),
-        ('expert', 'Expert'),
-    ]
-    
-    MODE_CHOICES = [
-        ('online', 'Online'),
-        ('offline', 'Offline'),
-        ('hybrid', 'Hybrid'),
-    ]
-    
     # Basic Information
-    title = models.CharField(max_length=255)
-    # description = models.TextField()
-    short_description = models.CharField(max_length=500)
-    banner_image = models.ImageField(upload_to='hackathons/banners/', blank=True)
+    title = models.CharField(max_length=200)
+    description = models.TextField(default="",null=True, blank=True)
     organizer = models.ForeignKey(User, on_delete=models.CASCADE, related_name='organized_hackathons')
     
     # Categories and Tags (as JSON fields)
@@ -72,7 +84,8 @@ class Hackathon(models.Model):
     prizes = models.JSONField(default=dict, help_text="{'first': 50000, 'second': 30000}")
     total_prize_pool = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     
-    # Status and Management
+    # Approval and Status
+    approval_status = models.CharField(max_length=10, choices=APPROVAL_CHOICES, default='pending', help_text="Admin approval status")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
     is_featured = models.BooleanField(default=False)
     is_free = models.BooleanField(default=True)
